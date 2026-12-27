@@ -16,7 +16,7 @@
     "lucide-react": "^1.59.0",
     "mermaid": "^12.2.0",
     "monaco-themes": "^0.4.8",
-    "next": "^16.4.2",
+    "next": "^16.5.3",
     "prettier": "^3.9.10",
     "react": "latest",
     "react-dom": "latest",
@@ -36,5 +36,8 @@
     "@types/react-dom": "latest",
     "tailwindcss": "latest",
     "typescript": "latest"
+  },
+  "overrides": {
+    "dompurify": "^3.5.2"
   }
 }

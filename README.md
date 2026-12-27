@@ -187,10 +187,9 @@ Suggested reading at the foot of a lesson points at the articles for that lesson
 
 | Path | Role |
 | --- | --- |
-| [`apps/web`](apps/web/README.md) | Next.js app: the course desk, articles, account pages, and progress. Deployed on Vercel. |
+| [`apps/web`](apps/web/README.md) | Next.js app: the course desk, articles, account pages, and progress. Deployed as a container. |
 | [`apps/mobile`](apps/mobile/README.md) | Expo app: the same course on a phone, with gap exercises instead of the desktop editor. |
-| [`apps/api`](apps/api/README.md) | Express and GraphQL. Domain code is Effect. Deployed on a VPS with Postgres. |
-| `deploy/` | The API workflow's remote script, and the Nginx site for the API host. |
+| [`apps/api`](apps/api/README.md) | Express and GraphQL. Domain code is Effect. Deployed as a container next to Postgres. |
 
 The root `package.json` is a thin runner. It starts each app with `npm --prefix`.
 
@@ -261,35 +260,17 @@ API tests live next to the domain code and cover the runner, gating, mail, OAuth
 
 ## Deploy
 
-Pushes to `main` deploy the two apps separately. This section is the system procedure.
+A push to `main` runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml):
 
-Project settings for Vercel are in [apps/web/README.md](apps/web/README.md). The server environment, Nginx site, and Compose ports are in [apps/api/README.md](apps/api/README.md).
+1. The API tests run.
+2. The workflow builds two images: the API from `apps/api`, and the web app from `apps/web/Dockerfile` with the repository root as build context (the web app re-exports article content from the API). `NEXT_PUBLIC_GRAPHQL_URL` is a repository variable, set to `https://api.datastructuresandalgorithms.com/graphql`.
+3. Both images are sent to the server over SSH with a key that can run one deploy command and nothing else. The server loads them, restarts the stack, waits for the health checks, and rolls back by itself if they fail.
 
-### Frontend
+The server keeps its own Compose file and environment; nothing in this repository can change them. Postgres is on a private network there and publishes no port. The new API container applies schema and course content changes on startup.
 
-The Vercel project `dsa` is connected to this GitHub repository.
+Production is served at [https://datastructuresandalgorithms.com](https://datastructuresandalgorithms.com) (`www` redirects there) and the API at `https://api.datastructuresandalgorithms.com`, both behind Cloudflare.
 
-Its root directory is `apps/web`, the production branch is `main`, and `NEXT_PUBLIC_GRAPHQL_URL` is `https://api.datastructuresandalgorithms.com/graphql`.
-
-1. A push to `main` that changes `apps/web` builds production.
-2. `deploy/vercel-ignore.sh` exits 0 to skip the build when that directory did not change, and 1 to build. The first deployment of a branch always builds.
-3. Production is served at [https://datastructuresandalgorithms.com](https://datastructuresandalgorithms.com). `www` redirects there.
-
-### API and database
-
-`.github/workflows/deploy-api.yml` runs on a push to `main` that changes `apps/api`, the Compose files, `deploy/`, or the workflow itself. It can also be started by hand.
-
-1. The workflow SSHes to the VPS, clones or updates `/var/www/dsa`, and checks out `origin/main`.
-2. `deploy/vps.sh` refuses to continue when `/var/www/dsa/.env` is missing, then runs `docker compose` with `docker-compose.yml` and `docker-compose.prod.yml`.
-3. Postgres is published on `127.0.0.1:5437` and the API on `127.0.0.1:4002`, so they stay clear of the other stacks on that machine.
-4. Nginx at `api.datastructuresandalgorithms.com` terminates TLS and proxies to that API port. The site config is `deploy/nginx/api.datastructuresandalgorithms.com`.
-5. The new API container applies schema and course content changes on startup.
-
-`docker-compose.yml` alone is the local file. Leave the production ports off your machine.
-
-The API accepts the browser origins listed in `WEB_ORIGIN`. The production site origins are already listed.
-
-A Vercel preview URL needs to be added on the server before that preview can sign in.
+`docker-compose.yml` is the local file. The API accepts the browser origins listed in `WEB_ORIGIN`.
 
 ## Contributing
 

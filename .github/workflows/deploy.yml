@@ -1,0 +1,78 @@
+name: Deploy
+
+# On every push to main: run the API tests, then build the API and web images
+# and ship both to the production server in one upload. The server keeps its
+# own compose file and secrets; a deploy can only replace these two images and
+# restart the stack, and the server rolls back by itself if the new containers
+# do not become healthy.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "apps/mobile/**"
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: API tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  deploy:
+    name: Build and deploy
+    needs: test
+    # A manual run can start from any branch; only main may reach the server.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build images
+        run: |
+          set -euo pipefail
+          docker build --pull -t kiln-api:latest apps/api
+          docker build --pull -f apps/web/Dockerfile \
+            --build-arg NEXT_PUBLIC_GRAPHQL_URL="${{ vars.NEXT_PUBLIC_GRAPHQL_URL }}" \
+            -t kiln-web:latest .
+
+      - name: Ship images to the server and restart
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          docker save kiln-api:latest kiln-web:latest | zstd -T0 -3 | ssh -p 2222 \
+            -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 \
+            "deploy@$DEPLOY_HOST" "${GITHUB_SHA::12}"
